@@ -661,6 +661,384 @@ namespace HwGpuMonitor
         }
     }
 
+    internal sealed class FanCurveChartControl : Control
+    {
+        private FanCurveRecommendation _rec;
+
+        public FanCurveChartControl()
+        {
+            BackColor = Theme.BgCard;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        }
+
+        public void SetRecommendation(FanCurveRecommendation rec)
+        {
+            _rec = rec;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.BgCard);
+
+            float left = 42f, top = 26f, right = 18f, bottom = 26f;
+            var plot = new RectangleF(left, top, Math.Max(20f, Width - left - right), Math.Max(20f, Height - top - bottom));
+
+            const float minT = 30f, maxT = 100f;
+            const float minS = 0f, maxS = 100f;
+
+            Func<float, float> mapX = t => plot.Left + (Math.Max(minT, Math.Min(maxT, t)) - minT) / (maxT - minT) * plot.Width;
+            Func<float, float> mapY = s => plot.Bottom - (Math.Max(minS, Math.Min(maxS, s)) - minS) / (maxS - minS) * plot.Height;
+
+            using (var gridPen = new Pen(Theme.Border, 1f) { DashStyle = DashStyle.Dash })
+            using (var axisFont = new Font("Segoe UI", 7.8f))
+            using (var legendFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+            using (var ptFont = new Font("Segoe UI", 7.5f, FontStyle.Bold))
+            using (var mutedBrush = new SolidBrush(Theme.TextMuted))
+            using (var blueBrush = new SolidBrush(Theme.AccentBlue))
+            using (var greenBrush = new SolidBrush(Theme.Green))
+            using (var orangeBrush = new SolidBrush(Theme.Orange))
+            using (var sfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+            using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near })
+            {
+                // Grade horizontal (0..100%)
+                for (int s = 0; s <= 100; s += 20)
+                {
+                    float y = mapY(s);
+                    g.DrawLine(gridPen, plot.Left, y, plot.Right, y);
+                    g.DrawString(s + "%", axisFont, mutedBrush, new RectangleF(0, y - 8, left - 6, 16), sfRight);
+                }
+
+                // Grade vertical (30..100 °C)
+                for (int t = 30; t <= 100; t += 10)
+                {
+                    float x = mapX(t);
+                    g.DrawLine(gridPen, x, plot.Top, x, plot.Bottom);
+                    g.DrawString(t + "°C", axisFont, mutedBrush, new RectangleF(x - 18, plot.Bottom + 4, 36, 16), sfCenter);
+                }
+
+                // Legenda no topo
+                g.DrawString("┅ Atual (Adrenalin)", legendFont, blueBrush, plot.Left, 4);
+                g.DrawString("● Sugerida (5 pontos)", legendFont, greenBrush, plot.Left + 135, 4);
+
+                if (_rec == null) return;
+
+                // Linha vertical do Hotspot P95 observado no histórico
+                if (_rec.ObservedHotspotP95.HasValue)
+                {
+                    float p95X = mapX((float)_rec.ObservedHotspotP95.Value);
+                    using (var p95Pen = new Pen(Theme.Orange, 1.4f) { DashStyle = DashStyle.Dot })
+                        g.DrawLine(p95Pen, p95X, plot.Top, p95X, plot.Bottom);
+                    string p95Lbl = string.Format(CultureInfo.InvariantCulture, "Seu P95: {0:0}°C", _rec.ObservedHotspotP95.Value);
+                    g.DrawString(p95Lbl, legendFont, orangeBrush, plot.Right - 100, 4);
+                }
+
+                // Curva Atual (tracejada azul)
+                if (_rec.CurrentCurve != null && _rec.CurrentCurve.Points.Length == 5)
+                {
+                    var curPts = new PointF[5];
+                    for (int i = 0; i < 5; i++)
+                        curPts[i] = new PointF(mapX(_rec.CurrentCurve.Points[i].TempC), mapY(_rec.CurrentCurve.Points[i].SpeedPct));
+
+                    using (var curPen = new Pen(Theme.AccentBlue, 1.8f) { DashStyle = DashStyle.Dash })
+                        g.DrawLines(curPen, curPts);
+
+                    foreach (var pt in curPts)
+                    {
+                        using (var fill = new SolidBrush(Theme.BgCard))
+                        using (var pen = new Pen(Theme.AccentBlue, 1.8f))
+                        {
+                            g.FillEllipse(fill, pt.X - 4, pt.Y - 4, 8, 8);
+                            g.DrawEllipse(pen, pt.X - 4, pt.Y - 4, 8, 8);
+                        }
+                    }
+                }
+
+                // Curva Sugerida (sólida verde + preenchimento suave + rótulos P1..P5)
+                if (_rec.SuggestedCurve != null && _rec.SuggestedCurve.Points.Length == 5)
+                {
+                    var sugPts = new PointF[5];
+                    for (int i = 0; i < 5; i++)
+                        sugPts[i] = new PointF(mapX(_rec.SuggestedCurve.Points[i].TempC), mapY(_rec.SuggestedCurve.Points[i].SpeedPct));
+
+                    using (var fillPath = new GraphicsPath())
+                    {
+                        fillPath.AddLines(sugPts);
+                        fillPath.AddLine(sugPts[4].X, plot.Bottom, sugPts[0].X, plot.Bottom);
+                        fillPath.CloseFigure();
+                        using (var grad = new LinearGradientBrush(
+                            new PointF(plot.Left, plot.Top),
+                            new PointF(plot.Left, plot.Bottom),
+                            Color.FromArgb(65, 92, 225, 168),
+                            Color.FromArgb(0, 92, 225, 168)))
+                        {
+                            g.FillPath(grad, fillPath);
+                        }
+                    }
+
+                    using (var sugPen = new Pen(Theme.Green, 2.3f))
+                        g.DrawLines(sugPen, sugPts);
+
+                    for (int i = 0; i < 5; i++)
+                    {
+                        var pt = sugPts[i];
+                        var fp = _rec.SuggestedCurve.Points[i];
+                        using (var pen = new Pen(Theme.BgWindow, 1.5f))
+                        {
+                            g.FillEllipse(greenBrush, pt.X - 5, pt.Y - 5, 10, 10);
+                            g.DrawEllipse(pen, pt.X - 5, pt.Y - 5, 10, 10);
+                        }
+
+                        string tag = string.Format("P{0} ({1}°/{2}%)", i + 1, fp.TempC, fp.SpeedPct);
+                        float tagX = Math.Max(plot.Left + 2, Math.Min(plot.Right - 72, pt.X - 28));
+                        float tagY = pt.Y < plot.Top + 22 ? pt.Y + 8 : pt.Y - 19;
+                        g.DrawString(tag, ptFont, greenBrush, tagX, tagY);
+                    }
+                }
+            }
+        }
+    }
+
+    internal sealed class FanCurveForm : Form
+    {
+        private readonly AmdGpuMonitor _monitor;
+        private readonly GameSessionTracker _tracker;
+        private readonly ComboBox _profileCombo;
+        private readonly BadgeLabel _sourceBadge;
+        private readonly Label _summaryLbl;
+        private readonly Label _noteLbl;
+        private readonly FanCurveChartControl _chart;
+        private readonly DataGridView _grid;
+        private readonly Button _copyBtn;
+        private FanCurveRecommendation _currentRec;
+
+        public FanCurveForm(AmdGpuMonitor monitor, GameSessionTracker tracker)
+        {
+            _monitor = monitor;
+            _tracker = tracker;
+
+            Text = "Sugestão de Curva de Fan (5 pontos · Adrenalin)";
+            Size = new Size(760, 560);
+            MinimumSize = new Size(680, 500);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Theme.BgWindow;
+            ForeColor = Theme.TextPrimary;
+            Font = new Font("Segoe UI", 9f);
+
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10),
+                ColumnCount = 1,
+                RowCount = 5,
+                BackColor = Theme.BgWindow
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));      // Top bar
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));      // Summary banner
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // 5-point chart
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146)); // 5-point table
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));      // Bottom buttons
+
+            // 1. Top bar
+            var topBar = new Panel { Dock = DockStyle.Fill, Height = 34, Margin = new Padding(0, 0, 0, 6) };
+            var leftFlow = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, BackColor = Theme.BgWindow };
+            var profLbl = new Label
+            {
+                Text = "Perfil:",
+                ForeColor = Theme.TextSub,
+                AutoSize = true,
+                Margin = new Padding(0, 6, 4, 0),
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold)
+            };
+
+            _profileCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 195,
+                BackColor = Theme.BgCard,
+                ForeColor = Theme.TextPrimary,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8.8f),
+                Margin = new Padding(0, 3, 8, 0)
+            };
+            _profileCombo.Items.AddRange(new object[]
+            {
+                "Silencioso (Hotspot ~83 °C)",
+                "Equilibrado (Hotspot ~78 °C)",
+                "Frio (Hotspot ~72 °C)"
+            });
+            _profileCombo.SelectedIndex = 1;
+            _profileCombo.SelectedIndexChanged += (s, e) => Recalculate();
+
+            var reloadBtn = HistoryForm.MakeButton("Atualizar curva", false);
+            reloadBtn.Click += (s, e) => Recalculate();
+
+            leftFlow.Controls.Add(profLbl);
+            leftFlow.Controls.Add(_profileCombo);
+            leftFlow.Controls.Add(reloadBtn);
+
+            _sourceBadge = new BadgeLabel { Dock = DockStyle.Right, Margin = new Padding(0, 3, 0, 3) };
+            topBar.Controls.Add(leftFlow);
+            topBar.Controls.Add(_sourceBadge);
+            root.Controls.Add(topBar, 0, 0);
+
+            // 2. Summary Banner
+            var banner = new CardPanel
+            {
+                Dock = DockStyle.Fill,
+                CardBackColor = Theme.BannerBg,
+                CardBorderColor = Theme.BannerBorder,
+                CornerRadius = 7,
+                Padding = new Padding(10, 7, 10, 7),
+                Margin = new Padding(0, 0, 0, 8),
+                AutoSize = true
+            };
+            var bannerStack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, AutoSize = true, BackColor = Theme.BannerBg };
+            _summaryLbl = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(700, 0),
+                ForeColor = Theme.BannerText,
+                BackColor = Theme.BannerBg,
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Margin = new Padding(0, 0, 0, 2)
+            };
+            _noteLbl = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(700, 0),
+                ForeColor = Theme.TextSub,
+                BackColor = Theme.BannerBg,
+                Font = new Font("Segoe UI", 8f)
+            };
+            bannerStack.Controls.Add(_summaryLbl, 0, 0);
+            bannerStack.Controls.Add(_noteLbl, 0, 1);
+            banner.Controls.Add(bannerStack);
+            root.Controls.Add(banner, 0, 1);
+
+            // 3. Chart Card
+            var chartCard = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0, 0, 0, 8) };
+            _chart = new FanCurveChartControl { Dock = DockStyle.Fill };
+            chartCard.Controls.Add(_chart);
+            root.Controls.Add(chartCard, 0, 2);
+
+            // 4. 5-point table
+            _grid = HistoryForm.CreateStyledGrid();
+            _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            _grid.MultiSelect = false;
+            _grid.Margin = new Padding(0, 0, 0, 8);
+            string[] cols = { "Ponto", "Atual (Temp)", "Atual (Fan)", "Sugerido (Temp)", "Sugerido (Fan)", "Ajuste Fan" };
+            for (int i = 0; i < cols.Length; i++)
+            {
+                int idx = _grid.Columns.Add("fc" + i, cols[i]);
+                _grid.Columns[idx].SortMode = DataGridViewColumnSortMode.NotSortable;
+                _grid.Columns[idx].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                _grid.Columns[idx].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            }
+            root.Controls.Add(_grid, 0, 3);
+
+            // 5. Bottom buttons
+            var btnBar = new Panel { Dock = DockStyle.Fill, Height = 32 };
+            _copyBtn = HistoryForm.MakeButton("Copiar 5 pontos", false);
+            _copyBtn.Dock = DockStyle.Left;
+            _copyBtn.Click += (s, e) => CopyPoints();
+
+            var closeBtn = HistoryForm.MakeButton("Fechar", false);
+            closeBtn.Dock = DockStyle.Right;
+            closeBtn.Click += (s, e) => Close();
+
+            btnBar.Controls.Add(_copyBtn);
+            btnBar.Controls.Add(closeBtn);
+            root.Controls.Add(btnBar, 0, 4);
+
+            Controls.Add(root);
+            Shown += (s, e) => _grid.ClearSelection();
+            Recalculate();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyDarkTitleBar(this);
+        }
+
+        private FanProfile SelectedProfile()
+        {
+            if (_profileCombo.SelectedIndex == 0) return FanProfile.Silencioso;
+            if (_profileCombo.SelectedIndex == 2) return FanProfile.Frio;
+            return FanProfile.Equilibrado;
+        }
+
+        private void Recalculate()
+        {
+            FanCurve current = _monitor.ReadCurrentFanCurve();
+            var history = _tracker.LoadHistory();
+            _currentRec = FanCurveAdvisor.Suggest(current, history, SelectedProfile());
+
+            if (_currentRec.CurrentCurve.FromDriver)
+            {
+                _sourceBadge.BadgeBackColor = Color.FromArgb(0x13, 0x3A, 0x2A);
+                _sourceBadge.ForeColor = Theme.Green;
+                _sourceBadge.BadgeBorderColor = Color.FromArgb(0x23, 0x6B, 0x4D);
+                _sourceBadge.Text = "CURVA ATUAL · ADRENALIN";
+            }
+            else
+            {
+                _sourceBadge.BadgeBackColor = Color.FromArgb(0x2B, 0x2F, 0x38);
+                _sourceBadge.ForeColor = Theme.TextMuted;
+                _sourceBadge.BadgeBorderColor = Color.FromArgb(0x44, 0x4C, 0x56);
+                _sourceBadge.Text = "CURVA BASE";
+            }
+
+            _summaryLbl.Text = _currentRec.Summary;
+            _noteLbl.Text = _currentRec.Note;
+            _chart.SetRecommendation(_currentRec);
+
+            _grid.Rows.Clear();
+            for (int i = 0; i < 5; i++)
+            {
+                var c = _currentRec.CurrentCurve.Points[i];
+                var s = _currentRec.SuggestedCurve.Points[i];
+                int diff = s.SpeedPct - c.SpeedPct;
+                string diffTxt = diff == 0 ? "0%" : (diff > 0 ? "+" + diff + "%" : diff + "%");
+
+                int rowIdx = _grid.Rows.Add(
+                    "P" + (i + 1),
+                    c.TempC + " °C",
+                    c.SpeedPct + " %",
+                    s.TempC + " °C",
+                    s.SpeedPct + " %",
+                    diffTxt);
+
+                var row = _grid.Rows[rowIdx];
+                row.Cells[0].Style.ForeColor = Theme.AccentBlue;
+                row.Cells[3].Style.ForeColor = Theme.Green;
+                row.Cells[4].Style.ForeColor = Theme.Green;
+                if (diff > 0) row.Cells[5].Style.ForeColor = Theme.Orange;
+                else if (diff < 0) row.Cells[5].Style.ForeColor = Theme.Green;
+                else row.Cells[5].Style.ForeColor = Theme.TextMuted;
+            }
+            _grid.ClearSelection();
+        }
+
+        private void CopyPoints()
+        {
+            if (_currentRec == null) return;
+            var sb = new StringBuilder();
+            sb.AppendLine("Curva de Fan Sugerida — Perfil " + _currentRec.Profile + " (Hotspot °C / Velocidade %)");
+            for (int i = 0; i < 5; i++)
+            {
+                var p = _currentRec.SuggestedCurve.Points[i];
+                sb.AppendLine(string.Format("P{0}: {1} °C -> {2}%", i + 1, p.TempC, p.SpeedPct));
+            }
+            Theme.SafeSetClipboard(sb.ToString());
+            HistoryForm.FlashButton(_copyBtn, "Copiado!", "Copiar 5 pontos");
+        }
+    }
+
     internal sealed class GpuMonitorForm : Form
     {
         private const double TempAlertEdge = 85.0;
@@ -924,6 +1302,10 @@ namespace HwGpuMonitor
                 BackColor = Theme.BgWindow
             };
 
+            var fanCurveBtn = HistoryForm.MakeButton("Curva Fan", false);
+            _toolTip.SetToolTip(fanCurveBtn, "Ver curva atual do Adrenalin e sugestão de 5 pontos baseada no histórico");
+            fanCurveBtn.Click += (s, e) => OpenFanCurve();
+
             var historyBtn = HistoryForm.MakeButton("Histórico", false);
             _toolTip.SetToolTip(historyBtn, "Ver histórico de sessões de jogos da Steam");
             historyBtn.Click += (s, e) => OpenHistory();
@@ -936,6 +1318,7 @@ namespace HwGpuMonitor
             _toolTip.SetToolTip(resetBtn, "Resetar Mínima, Média e Máxima");
             resetBtn.Click += (s, e) => ResetStats();
 
+            rightBar.Controls.Add(fanCurveBtn);
             rightBar.Controls.Add(historyBtn);
             rightBar.Controls.Add(_copyJsonBtn);
             rightBar.Controls.Add(resetBtn);
@@ -1012,6 +1395,7 @@ namespace HwGpuMonitor
         {
             var menu = new ContextMenuStrip();
             menu.Items.Add("Mostrar / Ocultar", null, (s, e) => ToggleVisibility());
+            menu.Items.Add("Curva de Fan (Sugestão)", null, (s, e) => OpenFanCurve());
             menu.Items.Add("Histórico de Jogos", null, (s, e) => OpenHistory());
             menu.Items.Add("Copiar JSON", null, (s, e) => CopyJson());
             menu.Items.Add("Resetar Mín / Máx", null, (s, e) => ResetStats());
@@ -1385,6 +1769,12 @@ namespace HwGpuMonitor
             }
         }
 
+        private void OpenFanCurve()
+        {
+            using (var dlg = new FanCurveForm(_monitor, _sessionTracker))
+                dlg.ShowDialog(this);
+        }
+
         private void OpenHistory()
         {
             using (var dlg = new HistoryForm(_sessionTracker))
@@ -1425,6 +1815,26 @@ namespace HwGpuMonitor
                     var snap = mon.Poll();
                     Console.WriteLine(JsonHelper.SerializePretty(mon.ToDict(snap)));
                     return mon.IsAvailable ? 0 : 1;
+                }
+            }
+
+            if (args.Length > 0 && args[0] == "--curve")
+            {
+                try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+                using (var mon = new AmdGpuMonitor())
+                {
+                    var tracker = new GameSessionTracker();
+                    var cur = mon.ReadCurrentFanCurve();
+                    var rec = FanCurveAdvisor.Suggest(cur, tracker.LoadHistory(), FanProfile.Equilibrado);
+                    Console.WriteLine("FromDriver=" + rec.CurrentCurve.FromDriver + " SessionsUsed=" + rec.SessionsUsed);
+                    Console.WriteLine("Summary: " + rec.Summary);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        var c = rec.CurrentCurve.Points[i];
+                        var s = rec.SuggestedCurve.Points[i];
+                        Console.WriteLine(string.Format("  P{0}: {1}C/{2}% -> {3}C/{4}%", i + 1, c.TempC, c.SpeedPct, s.TempC, s.SpeedPct));
+                    }
+                    return 0;
                 }
             }
 

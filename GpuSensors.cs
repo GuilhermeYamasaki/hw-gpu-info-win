@@ -441,6 +441,18 @@ namespace HwGpuMonitor
             public long MemoryBandwidth;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ADLOD8CurrentSetting
+        {
+            public int Count;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 64)]
+            public int[] Od8SettingTable;
+        }
+
+        // Índices oficiais Overdrive8 (adl_defines.h) — somente leitura
+        private const int OD8_FAN_CURVE_TEMPERATURE_1 = 19;
+        private const int OD8_FAN_CURVE_SPEED_1 = 20;
+
         [DllImport("atiadlxx.dll")] private static extern int ADL2_Main_Control_Create(AdlMallocCallback callback, int enumConnectedAdapters, out IntPtr context);
         [DllImport("atiadlxx.dll")] private static extern int ADL2_Main_Control_Destroy(IntPtr context);
         [DllImport("atiadlxx.dll")] private static extern int ADL2_Adapter_NumberOfAdapters_Get(IntPtr context, out int numAdapters);
@@ -448,6 +460,7 @@ namespace HwGpuMonitor
         [DllImport("atiadlxx.dll")] private static extern int ADL2_New_QueryPMLogData_Get(IntPtr context, int adapterIndex, ref ADLPMLogDataOutput output);
         [DllImport("atiadlxx.dll")] private static extern int ADL2_Adapter_DedicatedVRAMUsage_Get(IntPtr context, int adapterIndex, out int vramUsageMB);
         [DllImport("atiadlxx.dll")] private static extern int ADL2_Adapter_MemoryInfo_Get(IntPtr context, int adapterIndex, out ADLMemoryInfo memInfo);
+        [DllImport("atiadlxx.dll")] private static extern int ADL2_Overdrive8_Current_Setting_Get(IntPtr context, int adapterIndex, ref ADLOD8CurrentSetting setting);
 
         private readonly AdlMallocCallback _mallocCallback;
         private IntPtr _adlContext = IntPtr.Zero;
@@ -645,6 +658,38 @@ namespace HwGpuMonitor
                 Label = "ZERO RPM · MODO SILENCIOSO",
                 Detail = string.Format(CultureInfo.InvariantCulture, "0 RPM · GPU fria ({0:0} °C)", edge)
             };
+        }
+
+        public FanCurve ReadCurrentFanCurve()
+        {
+            if (!IsAvailable) return null;
+            try
+            {
+                var cur = new ADLOD8CurrentSetting
+                {
+                    Count = 32,
+                    Od8SettingTable = new int[64]
+                };
+                if (ADL2_Overdrive8_Current_Setting_Get(_adlContext, _adapterIndex, ref cur) != 0)
+                    return null;
+                if (cur.Count < OD8_FAN_CURVE_SPEED_1 + 9 || cur.Od8SettingTable == null)
+                    return null;
+
+                var pts = new FanCurvePoint[5];
+                for (int i = 0; i < 5; i++)
+                {
+                    int t = cur.Od8SettingTable[OD8_FAN_CURVE_TEMPERATURE_1 + i * 2];
+                    int s = cur.Od8SettingTable[OD8_FAN_CURVE_SPEED_1 + i * 2];
+                    if (t <= 0 || t > 115 || s < 0 || s > 100)
+                        return null;
+                    pts[i] = new FanCurvePoint(t, s);
+                }
+                return new FanCurve(pts, true);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         public void ResetMinMax()

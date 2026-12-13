@@ -308,9 +308,36 @@ namespace HwGpuMonitor
 
         public GameSessionTracker(string historyPath = null, int minDurationSec = 30, double scanIntervalSec = 2.0)
         {
-            HistoryPath = historyPath ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "historico_jogos.json");
+            if (historyPath != null)
+            {
+                HistoryPath = historyPath;
+            }
+            else
+            {
+                string appDataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "HwGpuMonitor");
+                HistoryPath = Path.Combine(appDataDir, "historico_jogos.json");
+                TryMigrateLegacyHistory();
+            }
             MinDurationSec = minDurationSec;
             ScanIntervalSec = scanIntervalSec;
+        }
+
+        private void TryMigrateLegacyHistory()
+        {
+            try
+            {
+                if (File.Exists(HistoryPath)) return;
+                string legacy = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "historico_jogos.json");
+                if (File.Exists(legacy))
+                {
+                    string dir = Path.GetDirectoryName(HistoryPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.Copy(legacy, HistoryPath, false);
+                }
+            }
+            catch { }
         }
 
         public Tuple<string, object> Update(GpuSnapshot snap)
@@ -381,6 +408,10 @@ namespace HwGpuMonitor
 
         private void AppendRecord(Dictionary<string, object> record)
         {
+            string dir = Path.GetDirectoryName(HistoryPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
             var history = LoadHistory();
             history.Insert(0, record);
             string tmp = HistoryPath + ".tmp";

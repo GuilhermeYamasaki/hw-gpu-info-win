@@ -8,4 +8,4 @@ Nao precisa instalar nada. Abra o PowerShell na pasta do projeto e execute:
 
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 
-O arquivo HwGpuMonitor.exe sera gerado na mesma pasta.
+O arquivo HwGpuMonitor.exe sera gerado diretamente na Area de Trabalho do usuario.
