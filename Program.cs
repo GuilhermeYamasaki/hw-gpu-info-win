@@ -1065,14 +1065,30 @@ namespace HwGpuMonitor
         private CheckBox _onTopCheck;
         private CheckBox _alertsCheck;
         private CheckBox _trayCloseCheck;
+        private CheckBox _overlayCheck;
         private Button _copyJsonBtn;
         private Timer _timer;
+        private Timer _hotkeyTimer;
+        private OverlayForm _overlay;
+        private bool _pgUpDown;
+        private bool _pgDnDown;
+        private bool _overlayAutoShown;
+        private bool _updatingOverlayCheck;
         private NotifyIcon _trayIcon;
         private Icon _currentTrayIcon;
         private ToolTip _toolTip;
         private EventWaitHandle _showEvent;
         private ManualResetEvent _stopEvent;
         private Thread _ipcThread;
+
+        private const int VK_SHIFT = 0x10;
+        private const int VK_CONTROL = 0x11;
+        private const int VK_MENU = 0x12;
+        private const int VK_PRIOR = 0x21;
+        private const int VK_NEXT = 0x22;
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
         private sealed class RowBinding
         {
@@ -1103,11 +1119,18 @@ namespace HwGpuMonitor
             SetupTray();
             StartSingleInstanceListener();
 
+            _overlay = new OverlayForm(_monitor.GpuName);
+
             Shown += (s, e) => _grid.ClearSelection();
 
             _timer = new Timer { Interval = 1000 };
             _timer.Tick += (s, e) => RefreshSensors();
             _timer.Start();
+
+            _hotkeyTimer = new Timer { Interval = 60 };
+            _hotkeyTimer.Tick += (s, e) => PollHotkeys();
+            _hotkeyTimer.Start();
+
             RefreshSensors();
         }
 
@@ -1289,10 +1312,20 @@ namespace HwGpuMonitor
 
             _trayCloseCheck = MakeCheckBox("Bandeja", true, "Minimizar para a bandeja ao fechar a janela");
 
+            _overlayCheck = MakeCheckBox("Overlay", false,
+                "Exibir card flutuante por cima dos jogos (PgUp: mostrar/mover · PgDn: ocultar)");
+            _overlayCheck.CheckedChanged += (s, e) =>
+            {
+                if (_updatingOverlayCheck) return;
+                _overlayAutoShown = false;
+                SetOverlayVisible(_overlayCheck.Checked);
+            };
+
             leftBar.Controls.Add(_intervalCombo);
             leftBar.Controls.Add(_onTopCheck);
             leftBar.Controls.Add(_alertsCheck);
             leftBar.Controls.Add(_trayCloseCheck);
+            leftBar.Controls.Add(_overlayCheck);
 
             var rightBar = new FlowLayoutPanel
             {
@@ -1395,6 +1428,20 @@ namespace HwGpuMonitor
         {
             var menu = new ContextMenuStrip();
             menu.Items.Add("Mostrar / Ocultar", null, (s, e) => ToggleVisibility());
+            menu.Items.Add("Overlay (PgUp / PgDn)", null, (s, e) =>
+            {
+                _overlayAutoShown = false;
+                SetOverlayVisible(_overlay == null || !_overlay.Visible);
+            });
+            menu.Items.Add("Mover Overlay (Canto)", null, (s, e) =>
+            {
+                if (_overlay != null)
+                {
+                    if (!_overlay.Visible) SetOverlayVisible(true);
+                    else _overlay.CycleCorner();
+                }
+            });
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Curva de Fan (Sugestão)", null, (s, e) => OpenFanCurve());
             menu.Items.Add("Histórico de Jogos", null, (s, e) => OpenHistory());
             menu.Items.Add("Copiar JSON", null, (s, e) => CopyJson());
@@ -1538,6 +1585,17 @@ namespace HwGpuMonitor
         {
             _quitting = true;
             _timer.Stop();
+            if (_hotkeyTimer != null)
+            {
+                _hotkeyTimer.Stop();
+                _hotkeyTimer.Dispose();
+                _hotkeyTimer = null;
+            }
+            if (_overlay != null)
+            {
+                try { _overlay.Close(); _overlay.Dispose(); } catch { }
+                _overlay = null;
+            }
             if (_stopEvent != null)
             {
                 try { _stopEvent.Set(); } catch { }
@@ -1714,6 +1772,12 @@ namespace HwGpuMonitor
             }
 
             UpdateGameSession(snap);
+            if (_overlay != null)
+            {
+                ActiveSession active = _sessionTracker.Active;
+                var statsSource = active != null ? active.Stats : _monitor.Stats;
+                _overlay.UpdateData(snap, statsSource, fanStatus, active);
+            }
             UpdateTrayIcon(snap.TempEdge, fanStatus.State == "alert");
             if (_trayIcon != null)
             {
@@ -1729,10 +1793,77 @@ namespace HwGpuMonitor
             CheckAlerts(snap, fanStatus);
         }
 
+        private void SetOverlayVisible(bool visible)
+        {
+            if (_overlay == null) return;
+            if (visible)
+            {
+                ActiveSession active = _sessionTracker.Active;
+                var statsSource = active != null ? active.Stats : _monitor.Stats;
+                FanStatus fanStatus = _lastSnapshot != null ? _monitor.EvaluateFanStatus(_lastSnapshot) : null;
+                _overlay.UpdateData(_lastSnapshot, statsSource, fanStatus, active);
+                _overlay.ShowOverlay();
+            }
+            else
+            {
+                _overlay.HideOverlay();
+            }
+
+            if (_overlayCheck != null && _overlayCheck.Checked != visible)
+            {
+                _updatingOverlayCheck = true;
+                _overlayCheck.Checked = visible;
+                _updatingOverlayCheck = false;
+            }
+        }
+
+        private void PollHotkeys()
+        {
+            if (_quitting || _overlay == null) return;
+
+            bool pgUp = (GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
+            bool pgDn = (GetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
+            bool mods = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
+                || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+
+            if (pgUp && !_pgUpDown && !mods)
+            {
+                if (!_overlay.Visible)
+                {
+                    _overlayAutoShown = false;
+                    SetOverlayVisible(true);
+                }
+                else
+                {
+                    _overlay.CycleCorner();
+                }
+            }
+            else if (pgDn && !_pgDnDown && !mods)
+            {
+                if (_overlay.Visible)
+                {
+                    _overlayAutoShown = false;
+                    SetOverlayVisible(false);
+                }
+            }
+
+            _pgUpDown = pgUp;
+            _pgDnDown = pgDn;
+        }
+
         private void UpdateGameSession(GpuSnapshot snap)
         {
             var ev = _sessionTracker.Update(snap);
-            if (ev != null && ev.Item1 == "saved" && _trayIcon != null)
+            if (ev != null && ev.Item1 == "started")
+            {
+                if (_overlay != null && !_overlay.Visible)
+                {
+                    _overlayAutoShown = true;
+                    SetOverlayVisible(true);
+                }
+            }
+            else if (ev != null && ev.Item1 == "saved" && _trayIcon != null)
             {
                 var rec = ev.Item2 as Dictionary<string, object>;
                 if (rec != null)
@@ -1766,6 +1897,11 @@ namespace HwGpuMonitor
             else
             {
                 _gameBanner.Visible = false;
+                if (_overlayAutoShown)
+                {
+                    _overlayAutoShown = false;
+                    SetOverlayVisible(false);
+                }
             }
         }
 
