@@ -1046,6 +1046,38 @@ namespace HwGpuMonitor
         private const string AppSettingsKeyPath = @"Software\HwGpuMonitor";
         private const string ValueName = "HwGpuMonitor";
         private const string InitializedValueName = "AutoStartInitialized";
+        private const string ResetOnGameValueName = "ResetOnGame";
+
+        public static bool GetResetOnGame()
+        {
+            try
+            {
+                using (RegistryKey appKey = Registry.CurrentUser.OpenSubKey(AppSettingsKeyPath, false))
+                {
+                    if (appKey == null) return true;
+                    object val = appKey.GetValue(ResetOnGameValueName);
+                    if (val == null) return true;
+                    return Convert.ToInt32(val) != 0;
+                }
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static void SetResetOnGame(bool enabled)
+        {
+            try
+            {
+                using (RegistryKey appKey = Registry.CurrentUser.CreateSubKey(AppSettingsKeyPath))
+                {
+                    if (appKey != null)
+                        appKey.SetValue(ResetOnGameValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
 
         private static string ExpectedCommand()
         {
@@ -1154,8 +1186,11 @@ namespace HwGpuMonitor
         private CheckBox _trayCloseCheck;
         private CheckBox _overlayCheck;
         private CheckBox _autoStartCheck;
+        private CheckBox _resetOnGameCheck;
         private ToolStripMenuItem _trayAutoStartItem;
+        private ToolStripMenuItem _trayResetOnGameItem;
         private bool _updatingAutoStart;
+        private bool _updatingResetOnGame;
         private readonly bool _startMinimized;
         private bool _initialHideDone;
         private Button _copyJsonBtn;
@@ -1208,11 +1243,13 @@ namespace HwGpuMonitor
             _toolTip = new ToolTip();
 
             bool autoStartEnabled = StartupManager.EnsureDefaultAndGetState();
+            bool resetOnGameEnabled = StartupManager.GetResetOnGame();
 
             BuildUi();
             PopulateGrid();
             SetupTray();
             SyncAutoStartUi(autoStartEnabled);
+            SyncResetOnGameUi(resetOnGameEnabled);
             StartSingleInstanceListener();
 
             _overlay = new OverlayForm(_monitor.GpuName);
@@ -1382,8 +1419,69 @@ namespace HwGpuMonitor
             _grid.Columns[6].ToolTipText = "Desvio padrão (±σ): mede a oscilação em torno da média";
             root.Controls.Add(_grid, 0, 4);
 
-            // 6. Controls Bar
-            var controlsPanel = new Panel { Dock = DockStyle.Fill, Height = 32, BackColor = Theme.BgWindow };
+            // 6. Controls Bar (2 compact rows so checkboxes & buttons never overlap)
+            var controlsPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                AutoSize = true,
+                BackColor = Theme.BgWindow,
+                Margin = new Padding(0)
+            };
+            controlsPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            controlsPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var checksRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                BackColor = Theme.BgWindow,
+                Margin = new Padding(0, 0, 0, 4)
+            };
+
+            _onTopCheck = MakeCheckBox("Topo", false, "Manter janela sempre no topo");
+            _onTopCheck.CheckedChanged += (s, e) => TopMost = _onTopCheck.Checked;
+
+            _alertsCheck = MakeCheckBox("Alertas", true,
+                "Emite bip e notificação se a fan parar acima de 60 °C ou se a GPU passar de 85 °C");
+
+            _trayCloseCheck = MakeCheckBox("Bandeja", true, "Minimizar para a bandeja ao fechar a janela");
+
+            _overlayCheck = MakeCheckBox("Overlay", false,
+                "Exibir card flutuante por cima dos jogos (PgUp: mostrar/mover · PgDn: ocultar)");
+            _overlayCheck.CheckedChanged += (s, e) =>
+            {
+                if (_updatingOverlayCheck) return;
+                _overlayAutoShown = false;
+                SetOverlayVisible(_overlayCheck.Checked);
+            };
+
+            _autoStartCheck = MakeCheckBox("Auto-iniciar", false,
+                "Iniciar minimizado na bandeja automaticamente quando o Windows ligar");
+            _autoStartCheck.CheckedChanged += (s, e) =>
+            {
+                if (_updatingAutoStart) return;
+                SetAutoStart(_autoStartCheck.Checked);
+            };
+
+            _resetOnGameCheck = MakeCheckBox("Resetar no jogo", true,
+                "Se ativado, zera as métricas do app, overlay e histórico ao abrir um jogo da Steam; se desativado, mantém os dados acumulados");
+            _resetOnGameCheck.CheckedChanged += (s, e) =>
+            {
+                if (_updatingResetOnGame) return;
+                SetResetOnGame(_resetOnGameCheck.Checked);
+            };
+
+            checksRow.Controls.Add(_onTopCheck);
+            checksRow.Controls.Add(_alertsCheck);
+            checksRow.Controls.Add(_trayCloseCheck);
+            checksRow.Controls.Add(_overlayCheck);
+            checksRow.Controls.Add(_autoStartCheck);
+            checksRow.Controls.Add(_resetOnGameCheck);
+
+            var actionsRow = new Panel { Dock = DockStyle.Fill, Height = 30, BackColor = Theme.BgWindow, Margin = new Padding(0) };
 
             var leftBar = new FlowLayoutPanel
             {
@@ -1411,38 +1509,7 @@ namespace HwGpuMonitor
                 _timer.Interval = ms[Math.Max(0, _intervalCombo.SelectedIndex)];
             };
             _toolTip.SetToolTip(_intervalCombo, "Intervalo de atualização");
-
-            _onTopCheck = MakeCheckBox("Topo", false, "Manter janela sempre no topo");
-            _onTopCheck.CheckedChanged += (s, e) => TopMost = _onTopCheck.Checked;
-
-            _alertsCheck = MakeCheckBox("Alertas", true,
-                "Emite bip e notificação se a fan parar acima de 60 °C ou se a GPU passar de 85 °C");
-
-            _trayCloseCheck = MakeCheckBox("Bandeja", true, "Minimizar para a bandeja ao fechar a janela");
-
-            _overlayCheck = MakeCheckBox("Overlay", false,
-                "Exibir card flutuante por cima dos jogos (PgUp: mostrar/mover · PgDn: ocultar)");
-            _overlayCheck.CheckedChanged += (s, e) =>
-            {
-                if (_updatingOverlayCheck) return;
-                _overlayAutoShown = false;
-                SetOverlayVisible(_overlayCheck.Checked);
-            };
-
-            _autoStartCheck = MakeCheckBox("Auto-iniciar", false,
-                "Iniciar minimizado na bandeja automaticamente quando o Windows ligar");
-            _autoStartCheck.CheckedChanged += (s, e) =>
-            {
-                if (_updatingAutoStart) return;
-                SetAutoStart(_autoStartCheck.Checked);
-            };
-
             leftBar.Controls.Add(_intervalCombo);
-            leftBar.Controls.Add(_onTopCheck);
-            leftBar.Controls.Add(_alertsCheck);
-            leftBar.Controls.Add(_trayCloseCheck);
-            leftBar.Controls.Add(_overlayCheck);
-            leftBar.Controls.Add(_autoStartCheck);
 
             var rightBar = new FlowLayoutPanel
             {
@@ -1473,8 +1540,10 @@ namespace HwGpuMonitor
             rightBar.Controls.Add(_copyJsonBtn);
             rightBar.Controls.Add(resetBtn);
 
-            controlsPanel.Controls.Add(leftBar);
-            controlsPanel.Controls.Add(rightBar);
+            actionsRow.Controls.Add(leftBar);
+            actionsRow.Controls.Add(rightBar);
+            controlsPanel.Controls.Add(checksRow, 0, 0);
+            controlsPanel.Controls.Add(actionsRow, 0, 1);
             root.Controls.Add(controlsPanel, 0, 5);
 
             Controls.Add(root);
@@ -1564,6 +1633,12 @@ namespace HwGpuMonitor
             };
             _trayAutoStartItem.Click += (s, e) => SetAutoStart(!_trayAutoStartItem.Checked);
             menu.Items.Add(_trayAutoStartItem);
+            _trayResetOnGameItem = new ToolStripMenuItem("Resetar métricas ao abrir jogo")
+            {
+                CheckOnClick = false
+            };
+            _trayResetOnGameItem.Click += (s, e) => SetResetOnGame(!_trayResetOnGameItem.Checked);
+            menu.Items.Add(_trayResetOnGameItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Curva de Fan (Sugestão)", null, (s, e) => OpenFanCurve());
             menu.Items.Add("Histórico de Jogos", null, (s, e) => OpenHistory());
@@ -1738,7 +1813,8 @@ namespace HwGpuMonitor
                 _showEvent.Dispose();
                 _showEvent = null;
             }
-            _sessionTracker.FinalizeIfActive();
+            var finalOverride = (_resetOnGameCheck != null && !_resetOnGameCheck.Checked) ? _monitor.Stats : null;
+            _sessionTracker.FinalizeIfActive(finalOverride);
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -1844,6 +1920,8 @@ namespace HwGpuMonitor
             _lastSnapshot = snap;
             FanStatus fanStatus = _monitor.EvaluateFanStatus(snap);
 
+            UpdateGameSession(snap);
+
             ApplyFanBadge(fanStatus);
             _tempChart.AddSample(snap.TempEdge, snap.TempJunction);
 
@@ -1894,11 +1972,11 @@ namespace HwGpuMonitor
                 }
             }
 
-            UpdateGameSession(snap);
             if (_overlay != null)
             {
                 ActiveSession active = _sessionTracker.Active;
-                var statsSource = active != null ? active.Stats : _monitor.Stats;
+                bool useSessionStats = active != null && (_resetOnGameCheck == null || _resetOnGameCheck.Checked);
+                var statsSource = useSessionStats ? active.Stats : _monitor.Stats;
                 _overlay.UpdateData(snap, statsSource, fanStatus, active);
             }
             UpdateTrayIcon(snap.TempEdge, fanStatus.State == "alert");
@@ -1930,13 +2008,28 @@ namespace HwGpuMonitor
             _updatingAutoStart = false;
         }
 
+        private void SetResetOnGame(bool enabled)
+        {
+            StartupManager.SetResetOnGame(enabled);
+            SyncResetOnGameUi(enabled);
+        }
+
+        private void SyncResetOnGameUi(bool enabled)
+        {
+            _updatingResetOnGame = true;
+            if (_resetOnGameCheck != null) _resetOnGameCheck.Checked = enabled;
+            if (_trayResetOnGameItem != null) _trayResetOnGameItem.Checked = enabled;
+            _updatingResetOnGame = false;
+        }
+
         private void SetOverlayVisible(bool visible)
         {
             if (_overlay == null) return;
             if (visible)
             {
                 ActiveSession active = _sessionTracker.Active;
-                var statsSource = active != null ? active.Stats : _monitor.Stats;
+                bool useSessionStats = active != null && (_resetOnGameCheck == null || _resetOnGameCheck.Checked);
+                var statsSource = useSessionStats ? active.Stats : _monitor.Stats;
                 FanStatus fanStatus = _lastSnapshot != null ? _monitor.EvaluateFanStatus(_lastSnapshot) : null;
                 _overlay.UpdateData(_lastSnapshot, statsSource, fanStatus, active);
                 _overlay.ShowOverlay();
@@ -1991,16 +2084,27 @@ namespace HwGpuMonitor
 
         private void UpdateGameSession(GpuSnapshot snap)
         {
-            var ev = _sessionTracker.Update(snap);
-            if (ev != null && ev.Item1 == "started")
+            bool resetOnGame = _resetOnGameCheck == null || _resetOnGameCheck.Checked;
+            string prevAppId = _sessionTracker.Active != null ? _sessionTracker.Active.AppId : null;
+            var ev = _sessionTracker.Update(snap, resetOnGame ? null : _monitor.Stats);
+            string newAppId = _sessionTracker.Active != null ? _sessionTracker.Active.AppId : null;
+            bool newGameStarted = newAppId != null && newAppId != prevAppId;
+
+            if (newGameStarted)
             {
+                if (resetOnGame)
+                {
+                    _monitor.ResetMinMax();
+                    _tempChart.Clear();
+                }
                 if (_overlay != null && !_overlay.Visible)
                 {
                     _overlayAutoShown = true;
                     SetOverlayVisible(true);
                 }
             }
-            else if (ev != null && ev.Item1 == "saved" && _trayIcon != null)
+
+            if (ev != null && ev.Item1 == "saved" && _trayIcon != null)
             {
                 var rec = ev.Item2 as Dictionary<string, object>;
                 if (rec != null)
@@ -2020,7 +2124,7 @@ namespace HwGpuMonitor
             ActiveSession active = _sessionTracker.Active;
             if (active != null)
             {
-                var edge = active.Stats["temp_edge"];
+                var edge = resetOnGame ? active.Stats["temp_edge"] : _monitor.Stats["temp_edge"];
                 _gameBannerLbl.Text = string.Format(
                     "Steam · {0} · {1} · GPU Méd {2} · P95 {3} · P98 {4} · Máx {5}",
                     active.GameName,

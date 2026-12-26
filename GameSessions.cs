@@ -193,17 +193,18 @@ namespace HwGpuMonitor
             return val.HasValue ? (object)Math.Round(val.Value, digits) : null;
         }
 
-        public Dictionary<string, object> ToRecord()
+        public Dictionary<string, object> ToRecord(Dictionary<string, MetricStats> statsSource = null)
         {
+            var src = statsSource ?? Stats;
             DateTimeOffset endedAt = DateTimeOffset.Now;
-            var edge = Stats["temp_edge"];
-            var junc = Stats["temp_junction"];
-            var mem = Stats["temp_mem"];
-            var clk = Stats["clock_sclk_mhz"];
-            var fan = Stats["fan_rpm"];
-            var fanPwm = Stats["fan_pwm_percent"];
-            var pwr = Stats["power_watts"];
-            var busy = Stats["gpu_busy_percent"];
+            var edge = src["temp_edge"];
+            var junc = src["temp_junction"];
+            var mem = src["temp_mem"];
+            var clk = src["clock_sclk_mhz"];
+            var fan = src["fan_rpm"];
+            var fanPwm = src["fan_pwm_percent"];
+            var pwr = src["power_watts"];
+            var busy = src["gpu_busy_percent"];
 
             return new Dictionary<string, object>
             {
@@ -340,7 +341,7 @@ namespace HwGpuMonitor
             catch { }
         }
 
-        public Tuple<string, object> Update(GpuSnapshot snap)
+        public Tuple<string, object> Update(GpuSnapshot snap, Dictionary<string, MetricStats> overrideStats = null)
         {
             double now = _scanWatch.Elapsed.TotalSeconds;
             Tuple<string, object> ev = null;
@@ -349,7 +350,7 @@ namespace HwGpuMonitor
             {
                 _lastScanSec = now;
                 DetectedGame detected = _detector.Detect();
-                ev = HandleDetection(detected);
+                ev = HandleDetection(detected, overrideStats);
             }
 
             if (Active != null)
@@ -358,7 +359,7 @@ namespace HwGpuMonitor
             return ev;
         }
 
-        private Tuple<string, object> HandleDetection(DetectedGame detected)
+        private Tuple<string, object> HandleDetection(DetectedGame detected, Dictionary<string, MetricStats> overrideStats)
         {
             if (detected != null)
             {
@@ -370,7 +371,7 @@ namespace HwGpuMonitor
 
                 if (Active.AppId != detected.AppId)
                 {
-                    var saved = FinishActive();
+                    var saved = FinishActive(overrideStats);
                     Active = new ActiveSession(detected.AppId, detected.Name);
                     return saved != null
                         ? Tuple.Create<string, object>("saved", saved)
@@ -381,27 +382,28 @@ namespace HwGpuMonitor
 
             if (Active != null)
             {
-                var saved = FinishActive();
+                var saved = FinishActive(overrideStats);
                 if (saved != null)
                     return Tuple.Create<string, object>("saved", saved);
             }
             return null;
         }
 
-        public Dictionary<string, object> FinalizeIfActive()
+        public Dictionary<string, object> FinalizeIfActive(Dictionary<string, MetricStats> overrideStats = null)
         {
-            return FinishActive();
+            return FinishActive(overrideStats);
         }
 
-        private Dictionary<string, object> FinishActive()
+        private Dictionary<string, object> FinishActive(Dictionary<string, MetricStats> overrideStats = null)
         {
             if (Active == null) return null;
             var session = Active;
             Active = null;
-            if (session.DurationSeconds() < MinDurationSec || session.Stats["temp_edge"].SampleCount == 0)
+            var src = overrideStats ?? session.Stats;
+            if (session.DurationSeconds() < MinDurationSec || src["temp_edge"].SampleCount == 0)
                 return null;
 
-            var record = session.ToRecord();
+            var record = session.ToRecord(overrideStats);
             AppendRecord(record);
             return record;
         }
