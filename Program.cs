@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Timer = System.Windows.Forms.Timer;
 
 namespace HwGpuMonitor
@@ -1039,6 +1040,92 @@ namespace HwGpuMonitor
         }
     }
 
+    internal static class StartupManager
+    {
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string AppSettingsKeyPath = @"Software\HwGpuMonitor";
+        private const string ValueName = "HwGpuMonitor";
+        private const string InitializedValueName = "AutoStartInitialized";
+
+        private static string ExpectedCommand()
+        {
+            return "\"" + Application.ExecutablePath + "\" --minimized";
+        }
+
+        public static bool EnsureDefaultAndGetState()
+        {
+            try
+            {
+                bool initialized = false;
+                using (RegistryKey appKey = Registry.CurrentUser.CreateSubKey(AppSettingsKeyPath))
+                {
+                    if (appKey != null)
+                    {
+                        object val = appKey.GetValue(InitializedValueName);
+                        initialized = val != null && Convert.ToInt32(val) == 1;
+                        if (!initialized)
+                            appKey.SetValue(InitializedValueName, 1, RegistryValueKind.DWord);
+                    }
+                }
+
+                if (!initialized)
+                {
+                    SetEnabled(true);
+                    return true;
+                }
+
+                bool enabled = IsEnabled();
+                if (enabled)
+                {
+                    // Keep executable path up to date if the .exe was moved
+                    SetEnabled(true);
+                }
+                return enabled;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                {
+                    if (key == null) return false;
+                    string val = key.GetValue(ValueName) as string;
+                    return !string.IsNullOrWhiteSpace(val);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool SetEnabled(bool enabled)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (key == null) return false;
+                    if (enabled)
+                        key.SetValue(ValueName, ExpectedCommand(), RegistryValueKind.String);
+                    else if (key.GetValue(ValueName) != null)
+                        key.DeleteValue(ValueName, false);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     internal sealed class GpuMonitorForm : Form
     {
         private const double TempAlertEdge = 85.0;
@@ -1066,6 +1153,11 @@ namespace HwGpuMonitor
         private CheckBox _alertsCheck;
         private CheckBox _trayCloseCheck;
         private CheckBox _overlayCheck;
+        private CheckBox _autoStartCheck;
+        private ToolStripMenuItem _trayAutoStartItem;
+        private bool _updatingAutoStart;
+        private readonly bool _startMinimized;
+        private bool _initialHideDone;
         private Button _copyJsonBtn;
         private Timer _timer;
         private Timer _hotkeyTimer;
@@ -1103,20 +1195,24 @@ namespace HwGpuMonitor
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool DestroyIcon(IntPtr handle);
 
-        public GpuMonitorForm()
+        public GpuMonitorForm(bool startMinimized = false)
         {
+            _startMinimized = startMinimized;
             Text = "HW GPU Monitor";
-            Size = new Size(740, 580);
-            MinimumSize = new Size(650, 480);
+            Size = new Size(760, 580);
+            MinimumSize = new Size(700, 480);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.BgWindow;
             ForeColor = Theme.TextPrimary;
             Font = new Font("Segoe UI", 9f);
             _toolTip = new ToolTip();
 
+            bool autoStartEnabled = StartupManager.EnsureDefaultAndGetState();
+
             BuildUi();
             PopulateGrid();
             SetupTray();
+            SyncAutoStartUi(autoStartEnabled);
             StartSingleInstanceListener();
 
             _overlay = new OverlayForm(_monitor.GpuName);
@@ -1132,6 +1228,18 @@ namespace HwGpuMonitor
             _hotkeyTimer.Start();
 
             RefreshSensors();
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (_startMinimized && !_initialHideDone)
+            {
+                _initialHideDone = true;
+                if (!IsHandleCreated) CreateHandle();
+                base.SetVisibleCore(false);
+                return;
+            }
+            base.SetVisibleCore(value);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1321,11 +1429,20 @@ namespace HwGpuMonitor
                 SetOverlayVisible(_overlayCheck.Checked);
             };
 
+            _autoStartCheck = MakeCheckBox("Auto-iniciar", false,
+                "Iniciar minimizado na bandeja automaticamente quando o Windows ligar");
+            _autoStartCheck.CheckedChanged += (s, e) =>
+            {
+                if (_updatingAutoStart) return;
+                SetAutoStart(_autoStartCheck.Checked);
+            };
+
             leftBar.Controls.Add(_intervalCombo);
             leftBar.Controls.Add(_onTopCheck);
             leftBar.Controls.Add(_alertsCheck);
             leftBar.Controls.Add(_trayCloseCheck);
             leftBar.Controls.Add(_overlayCheck);
+            leftBar.Controls.Add(_autoStartCheck);
 
             var rightBar = new FlowLayoutPanel
             {
@@ -1441,6 +1558,12 @@ namespace HwGpuMonitor
                     else _overlay.CycleCorner();
                 }
             });
+            _trayAutoStartItem = new ToolStripMenuItem("Iniciar com o Windows")
+            {
+                CheckOnClick = false
+            };
+            _trayAutoStartItem.Click += (s, e) => SetAutoStart(!_trayAutoStartItem.Checked);
+            menu.Items.Add(_trayAutoStartItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Curva de Fan (Sugestão)", null, (s, e) => OpenFanCurve());
             menu.Items.Add("Histórico de Jogos", null, (s, e) => OpenHistory());
@@ -1793,6 +1916,20 @@ namespace HwGpuMonitor
             CheckAlerts(snap, fanStatus);
         }
 
+        private void SetAutoStart(bool enabled)
+        {
+            StartupManager.SetEnabled(enabled);
+            SyncAutoStartUi(StartupManager.IsEnabled());
+        }
+
+        private void SyncAutoStartUi(bool enabled)
+        {
+            _updatingAutoStart = true;
+            if (_autoStartCheck != null) _autoStartCheck.Checked = enabled;
+            if (_trayAutoStartItem != null) _trayAutoStartItem.Checked = enabled;
+            _updatingAutoStart = false;
+        }
+
         private void SetOverlayVisible(bool visible)
         {
             if (_overlay == null) return;
@@ -1988,10 +2125,20 @@ namespace HwGpuMonitor
                     return 0;
                 }
 
+                bool startMinimized = false;
+                foreach (string arg in args)
+                {
+                    if (string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase))
+                    {
+                        startMinimized = true;
+                        break;
+                    }
+                }
+
                 try { SetProcessDPIAware(); } catch { }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new GpuMonitorForm());
+                Application.Run(new GpuMonitorForm(startMinimized));
                 GC.KeepAlive(mutex);
                 return 0;
             }
