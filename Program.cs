@@ -821,7 +821,6 @@ namespace HwGpuMonitor
         private OverlayForm _overlay;
         private bool _pgUpDown;
         private bool _pgDnDown;
-        private bool _overlayAutoShown;
         private bool _updatingOverlayCheck;
         private NotifyIcon _trayIcon;
         private Icon _currentTrayIcon;
@@ -1076,7 +1075,6 @@ namespace HwGpuMonitor
             _overlayCheck.CheckedChanged += (s, e) =>
             {
                 if (_updatingOverlayCheck) return;
-                _overlayAutoShown = false;
                 SetOverlayVisible(_overlayCheck.Checked);
             };
 
@@ -1232,10 +1230,7 @@ namespace HwGpuMonitor
             var menu = new ContextMenuStrip();
             menu.Items.Add("Mostrar / Ocultar", null, (s, e) => ToggleVisibility());
             menu.Items.Add("Overlay (PgUp / PgDn)", null, (s, e) =>
-            {
-                _overlayAutoShown = false;
-                SetOverlayVisible(_overlay == null || !_overlay.Visible);
-            });
+                SetOverlayVisible(_overlay == null || !_overlay.Visible));
             menu.Items.Add("Mover Overlay (Canto)", null, (s, e) =>
             {
                 if (_overlay != null)
@@ -1676,22 +1671,14 @@ namespace HwGpuMonitor
             if (pgUp && !_pgUpDown && !mods)
             {
                 if (!_overlay.Visible)
-                {
-                    _overlayAutoShown = false;
                     SetOverlayVisible(true);
-                }
                 else
-                {
                     _overlay.CycleCorner();
-                }
             }
             else if (pgDn && !_pgDnDown && !mods)
             {
                 if (_overlay.Visible)
-                {
-                    _overlayAutoShown = false;
                     SetOverlayVisible(false);
-                }
             }
 
             _pgUpDown = pgUp;
@@ -1706,18 +1693,10 @@ namespace HwGpuMonitor
             string newAppId = _sessionTracker.Active != null ? _sessionTracker.Active.AppId : null;
             bool newGameStarted = newAppId != null && newAppId != prevAppId;
 
-            if (newGameStarted)
+            if (newGameStarted && resetOnGame)
             {
-                if (resetOnGame)
-                {
-                    _monitor.ResetMinMax();
-                    _tempChart.Clear();
-                }
-                if (_overlay != null && !_overlay.Visible)
-                {
-                    _overlayAutoShown = true;
-                    SetOverlayVisible(true);
-                }
+                _monitor.ResetMinMax();
+                _tempChart.Clear();
             }
 
             if (ev != null && ev.Item1 == "saved" && _trayIcon != null)
@@ -1754,11 +1733,6 @@ namespace HwGpuMonitor
             else
             {
                 _gameBanner.Visible = false;
-                if (_overlayAutoShown)
-                {
-                    _overlayAutoShown = false;
-                    SetOverlayVisible(false);
-                }
             }
         }
 
