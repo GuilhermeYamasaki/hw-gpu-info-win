@@ -803,7 +803,6 @@ namespace HwGpuMonitor
         private TempChartControl _tempChart;
         private DataGridView _grid;
         private ComboBox _intervalCombo;
-        private CheckBox _onTopCheck;
         private CheckBox _alertsCheck;
         private CheckBox _trayCloseCheck;
         private CheckBox _overlayCheck;
@@ -1062,9 +1061,6 @@ namespace HwGpuMonitor
                 Margin = new Padding(0, 0, 0, 4)
             };
 
-            _onTopCheck = MakeCheckBox("Topo", false, "Manter janela sempre no topo");
-            _onTopCheck.CheckedChanged += (s, e) => TopMost = _onTopCheck.Checked;
-
             _alertsCheck = MakeCheckBox("Alertas", true,
                 "Emite bip e notificação se a fan parar acima de 60 °C ou se a GPU passar de 85 °C");
 
@@ -1094,7 +1090,6 @@ namespace HwGpuMonitor
                 SetResetOnGame(_resetOnGameCheck.Checked);
             };
 
-            checksRow.Controls.Add(_onTopCheck);
             checksRow.Controls.Add(_alertsCheck);
             checksRow.Controls.Add(_trayCloseCheck);
             checksRow.Controls.Add(_overlayCheck);
