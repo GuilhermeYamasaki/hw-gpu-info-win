@@ -22,7 +22,6 @@ $outExe = Join-Path $desktop "HwGpuMonitor.exe"
     (Join-Path $root "JsonHelper.cs") `
     (Join-Path $root "GpuSensors.cs") `
     (Join-Path $root "GameSessions.cs") `
-    (Join-Path $root "FanCurveAdvisor.cs") `
     (Join-Path $root "OverlayForm.cs") `
     (Join-Path $root "Program.cs")
 
