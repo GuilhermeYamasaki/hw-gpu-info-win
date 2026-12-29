@@ -174,6 +174,7 @@ namespace HwGpuMonitor
                 { "fan_pwm_percent", new MetricStats() },
                 { "power_watts", new MetricStats() },
                 { "gpu_busy_percent", new MetricStats() },
+                { "fps", new MetricStats() },
             };
         }
 
@@ -205,6 +206,8 @@ namespace HwGpuMonitor
             var fanPwm = src["fan_pwm_percent"];
             var pwr = src["power_watts"];
             var busy = src["gpu_busy_percent"];
+            MetricStats fps;
+            src.TryGetValue("fps", out fps);
 
             return new Dictionary<string, object>
             {
@@ -290,6 +293,17 @@ namespace HwGpuMonitor
                     "gpu_busy_percent", new Dictionary<string, object>
                     {
                         { "avg", R(busy.AvgVal, 1) }
+                    }
+                },
+                {
+                    "fps", new Dictionary<string, object>
+                    {
+                        { "min", fps != null ? R(fps.MinVal, 0) : null },
+                        { "avg", fps != null ? R(fps.AvgVal, 0) : null },
+                        { "p95", fps != null ? R(fps.P95Val, 0) : null },
+                        { "p98", fps != null ? R(fps.P98Val, 0) : null },
+                        { "std_dev", fps != null ? R(fps.StdDev, 1) : null },
+                        { "max", fps != null ? R(fps.MaxVal, 0) : null }
                     }
                 }
             };

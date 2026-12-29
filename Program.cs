@@ -49,6 +49,14 @@ namespace HwGpuMonitor
             return Green;
         }
 
+        public static Color FpsColor(double? fps)
+        {
+            if (!fps.HasValue) return TextSub;
+            if (fps.Value < 30.0) return Red;
+            if (fps.Value < 60.0) return Orange;
+            return Green;
+        }
+
         public static string Fmt(double? val, string unit, int decimals)
         {
             if (!val.HasValue) return "—";
@@ -394,8 +402,8 @@ namespace HwGpuMonitor
         {
             _tracker = tracker;
             Text = "Histórico de Jogos (Steam)";
-            Size = new Size(980, 420);
-            MinimumSize = new Size(820, 320);
+            Size = new Size(1120, 420);
+            MinimumSize = new Size(920, 320);
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.BgWindow;
             ForeColor = Theme.TextPrimary;
@@ -428,6 +436,9 @@ namespace HwGpuMonitor
             _grid.Columns.Add("Data", "Data");
             _grid.Columns.Add("Jogo", "Jogo");
             _grid.Columns.Add("Duracao", "Duração");
+            _grid.Columns.Add("FpsMed", "FPS Méd");
+            _grid.Columns.Add("FpsMin", "FPS Mín");
+            _grid.Columns.Add("FpsMax", "FPS Máx");
             _grid.Columns.Add("GpuMed", "GPU Méd");
             _grid.Columns.Add("GpuP95", "GPU P95");
             _grid.Columns.Add("GpuP98", "GPU P98");
@@ -438,7 +449,7 @@ namespace HwGpuMonitor
             _grid.Columns.Add("FanPct", "Fan %");
             _grid.Columns.Add("ClkMed", "Clock Méd");
 
-            int[] widths = { 116, 180, 68, 68, 68, 68, 60, 68, 68, 76, 62, 76 };
+            int[] widths = { 116, 170, 66, 62, 60, 62, 66, 66, 66, 58, 66, 66, 74, 58, 74 };
             for (int i = 0; i < widths.Length; i++)
             {
                 _grid.Columns[i].Width = widths[i];
@@ -529,6 +540,9 @@ namespace HwGpuMonitor
                     started,
                     game,
                     Theme.FmtDuration(durSec),
+                    Theme.Fmt(GetNestedDouble(rec, "fps", "avg"), "", 0).Trim(),
+                    Theme.Fmt(GetNestedDouble(rec, "fps", "min"), "", 0).Trim(),
+                    Theme.Fmt(GetNestedDouble(rec, "fps", "max"), "", 0).Trim(),
                     Theme.Fmt(GetNestedDouble(rec, "temp_edge_c", "avg"), "°C", 1),
                     Theme.Fmt(GetNestedDouble(rec, "temp_edge_c", "p95"), "°C", 1),
                     Theme.Fmt(GetNestedDouble(rec, "temp_edge_c", "p98"), "°C", 1),
@@ -800,6 +814,7 @@ namespace HwGpuMonitor
         private SummaryCard _tempCard;
         private SummaryCard _clockCard;
         private SummaryCard _fanCard;
+        private SummaryCard _fpsCard;
         private TempChartControl _tempChart;
         private DataGridView _grid;
         private ComboBox _intervalCombo;
@@ -854,8 +869,8 @@ namespace HwGpuMonitor
         {
             _startMinimized = startMinimized;
             Text = "HW GPU Monitor";
-            Size = new Size(760, 580);
-            MinimumSize = new Size(700, 480);
+            Size = new Size(820, 600);
+            MinimumSize = new Size(740, 500);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.BgWindow;
             ForeColor = Theme.TextPrimary;
@@ -986,22 +1001,25 @@ namespace HwGpuMonitor
             var cardsRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 3,
+                ColumnCount = 4,
                 RowCount = 1,
                 Height = 74,
                 Margin = new Padding(0, 0, 0, 6),
                 BackColor = Theme.BgWindow
             };
-            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28f));
+            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24f));
+            cardsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23f));
 
-            _tempCard = new SummaryCard("Temperatura GPU") { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 4, 0) };
+            _tempCard = new SummaryCard("Temperatura GPU") { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 3, 0) };
             _clockCard = new SummaryCard("Clock GPU") { Dock = DockStyle.Fill, Margin = new Padding(2, 0, 2, 0) };
-            _fanCard = new SummaryCard("Ventoinha (Fan)") { Dock = DockStyle.Fill, Margin = new Padding(4, 0, 0, 0) };
+            _fanCard = new SummaryCard("Ventoinha (Fan)") { Dock = DockStyle.Fill, Margin = new Padding(2, 0, 2, 0) };
+            _fpsCard = new SummaryCard("FPS") { Dock = DockStyle.Fill, Margin = new Padding(3, 0, 0, 0) };
             cardsRow.Controls.Add(_tempCard, 0, 0);
             cardsRow.Controls.Add(_clockCard, 1, 0);
             cardsRow.Controls.Add(_fanCard, 2, 0);
+            cardsRow.Controls.Add(_fpsCard, 3, 0);
             root.Controls.Add(cardsRow, 0, 2);
 
             // 4. Temp Chart
@@ -1215,6 +1233,7 @@ namespace HwGpuMonitor
             AddMetricRow("fan_pwm_percent", "Velocidade (PWM)", v => Theme.Fmt(v, "%", 0), 1, false);
 
             AddGroupRow("Carga & Energia");
+            AddMetricRow("fps", "Taxa de Quadros (FPS)", v => Theme.Fmt(v, "FPS", 0), 1, false);
             AddMetricRow("gpu_busy_percent", "Uso da GPU", v => Theme.Fmt(v, "%", 0), 1, false);
             AddMetricRow("vram_used_mb", "VRAM Usada", v => Theme.Fmt(v, "MB", 0), 0, false);
             AddMetricRow("power_watts", "Consumo", v => Theme.Fmt(v, "W", 1), 1, false);
@@ -1555,6 +1574,18 @@ namespace HwGpuMonitor
             else if (fanStatus.State == "zero_rpm") fanColor = Color.FromArgb(0x9E, 0xCB, 0xFF);
             else if (fanStatus.State == "alert") fanColor = Theme.Red;
             _fanCard.SetData(Theme.Fmt(snap.FanRpm, "RPM", 0), fanStatus.Detail, fanColor);
+
+            MetricStats fpsStat = _monitor.Stats["fps"];
+            string fpsSub = _monitor.FpsAccessDenied
+                ? "ETW sem permissão (Admin / Perf Log Users)"
+                : string.Format("Mín {0} · Méd {1} · Máx {2}",
+                    Theme.Fmt(fpsStat.MinVal, "", 0).Trim(),
+                    Theme.Fmt(fpsStat.AvgVal, "", 0).Trim(),
+                    Theme.Fmt(fpsStat.MaxVal, "", 0).Trim());
+            _fpsCard.SetData(
+                Theme.Fmt(snap.Fps, "FPS", 0),
+                fpsSub,
+                Theme.FpsColor(snap.Fps));
 
             foreach (var kv in _rowBindings)
             {

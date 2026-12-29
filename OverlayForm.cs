@@ -38,7 +38,7 @@ namespace HwGpuMonitor
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         private const int CardWidth = 368;
-        private const int CardHeight = 228;
+        private const int CardHeight = 256;
         private const int ScreenMargin = 16;
 
         private OverlayCorner _corner = OverlayCorner.TopRight;
@@ -281,6 +281,29 @@ namespace HwGpuMonitor
                     new RectangleF(Width - padX - rightW, y, rightW, 16f), sfRight);
 
                 y += 20f;
+                g.DrawLine(dividerPen, padX, y, Width - padX, y);
+                y += 4f;
+
+                // 1.5 FPS Strip (Atual + Mín / Méd / Máx)
+                MetricStats fpsStat = GetStat("fps");
+                double? curFps = _snap != null ? _snap.Fps : null;
+                string fpsCurTxt = curFps.HasValue ? FmtVal(curFps, " FPS", 0) : "— FPS";
+                string fpsStatsTxt = string.Format(
+                    "Mín {0}  ·  Méd {1}  ·  Máx {2}",
+                    FmtVal(fpsStat != null ? fpsStat.MinVal : null, "", 0),
+                    FmtVal(fpsStat != null ? fpsStat.AvgVal : null, "", 0),
+                    FmtVal(fpsStat != null ? fpsStat.MaxVal : null, "", 0));
+
+                using (var fpsValFont = new Font("Segoe UI", 9.8f, FontStyle.Bold))
+                using (var fpsBrush = new SolidBrush(Theme.FpsColor(curFps)))
+                {
+                    g.DrawString(fpsCurTxt, fpsValFont, fpsBrush,
+                        new RectangleF(padX, y, 102f, 20f), sfLeft);
+                }
+                g.DrawString(fpsStatsTxt, subFont, subBrush,
+                    new RectangleF(padX + 102f, y, Width - padX * 2 - 102f, 20f), sfRight);
+
+                y += 21f;
                 g.DrawLine(dividerPen, padX, y, Width - padX, y);
                 y += 5f;
 
