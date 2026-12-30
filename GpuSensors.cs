@@ -511,6 +511,7 @@ namespace HwGpuMonitor
             props.Wnode.BufferSize = (uint)Marshal.SizeOf(typeof(EVENT_TRACE_PROPERTIES));
             props.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
             props.Wnode.ClientContext = 1; // QPC timestamps
+            props.BufferSize = 16; // 16 KB buffers for lower delivery latency
             props.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
             props.FlushTimer = 1;
             props.LoggerNameOffset = (uint)Marshal.OffsetOf(typeof(EVENT_TRACE_PROPERTIES), "LoggerName");
@@ -606,7 +607,7 @@ namespace HwGpuMonitor
             if (source == 0) return;
 
             long ts = hdr.TimeStamp;
-            long cutoff = ts - _qpcFreq * 2;
+            long cutoff = ts - _qpcFreq * 3;
             lock (_lock)
             {
                 Queue<long> q = source == 1 ? _dxgiFrames : (source == 2 ? _d3d9Frames : _dxgkFrames);
@@ -633,19 +634,31 @@ namespace HwGpuMonitor
 
         private double? ComputeFpsFromQueue(Queue<long> q, long nowQpc)
         {
-            long windowStart = nowQpc - _qpcFreq;
-            while (q.Count > 0 && q.Peek() < windowStart)
+            // Keep 2.5s of history so a 1s ETW FlushTimer boundary never empties the queue prematurely
+            long staleCutoff = nowQpc - (long)(_qpcFreq * 2.5);
+            while (q.Count > 0 && q.Peek() < staleCutoff)
                 q.Dequeue();
 
-            int count = q.Count;
-            if (count < 2) return null;
+            if (q.Count < 2) return null;
 
-            long first = q.Peek();
-            long last = first;
+            long last = 0;
             foreach (long ts in q) last = ts;
 
-            if (nowQpc - last > _qpcFreq)
+            if (nowQpc - last > (long)(_qpcFreq * 2.2))
                 return null;
+
+            // Compute FPS over the trailing 1.0s anchored at the newest delivered frame
+            long winStart = last - _qpcFreq;
+            long first = 0;
+            int count = 0;
+            foreach (long ts in q)
+            {
+                if (ts < winStart) continue;
+                if (count == 0) first = ts;
+                count++;
+            }
+
+            if (count < 2) return null;
 
             double dtSec = (last - first) / (double)_qpcFreq;
             if (dtSec < 0.15)
