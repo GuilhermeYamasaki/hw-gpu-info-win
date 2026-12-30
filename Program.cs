@@ -52,8 +52,9 @@ namespace HwGpuMonitor
         public static Color FpsColor(double? fps)
         {
             if (!fps.HasValue) return TextSub;
-            if (fps.Value < 30.0) return Red;
-            if (fps.Value < 60.0) return Orange;
+            int rounded = (int)Math.Round(fps.Value);
+            if (rounded < 30) return Red;
+            if (rounded < 60) return Orange;
             return Green;
         }
 
