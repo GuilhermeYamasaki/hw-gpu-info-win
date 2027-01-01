@@ -9,14 +9,6 @@ using System.Windows.Forms;
 
 namespace HwGpuMonitor
 {
-    internal enum OverlayCorner
-    {
-        TopLeft = 0,
-        TopRight = 1,
-        BottomRight = 2,
-        BottomLeft = 3
-    }
-
     internal sealed class OverlayForm : Form
     {
         private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -41,7 +33,6 @@ namespace HwGpuMonitor
         private const int CardHeight = 256;
         private const int ScreenMargin = 16;
 
-        private OverlayCorner _corner = OverlayCorner.TopRight;
         private GpuSnapshot _snap;
         private Dictionary<string, MetricStats> _stats;
         private FanStatus _fanStatus;
@@ -49,17 +40,6 @@ namespace HwGpuMonitor
         private int _sessionDurationSec;
         private bool _isGameSession;
         private string _gpuShortName = "GPU";
-
-        public OverlayCorner Corner
-        {
-            get { return _corner; }
-            set
-            {
-                _corner = value;
-                Reposition();
-                Invalidate();
-            }
-        }
 
         public OverlayForm(string gpuName)
         {
@@ -141,14 +121,6 @@ namespace HwGpuMonitor
                 Hide();
         }
 
-        public void CycleCorner()
-        {
-            _corner = (OverlayCorner)(((int)_corner + 1) % 4);
-            Reposition();
-            EnsureTopMost();
-            Invalidate();
-        }
-
         public void EnsureTopMost()
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -158,28 +130,7 @@ namespace HwGpuMonitor
         public void Reposition()
         {
             Rectangle area = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.WorkingArea : new Rectangle(0, 0, 1920, 1080);
-            int x, y;
-            switch (_corner)
-            {
-                case OverlayCorner.TopLeft:
-                    x = area.Left + ScreenMargin;
-                    y = area.Top + ScreenMargin;
-                    break;
-                case OverlayCorner.BottomRight:
-                    x = area.Right - Width - ScreenMargin;
-                    y = area.Bottom - Height - ScreenMargin;
-                    break;
-                case OverlayCorner.BottomLeft:
-                    x = area.Left + ScreenMargin;
-                    y = area.Bottom - Height - ScreenMargin;
-                    break;
-                case OverlayCorner.TopRight:
-                default:
-                    x = area.Right - Width - ScreenMargin;
-                    y = area.Top + ScreenMargin;
-                    break;
-            }
-            Location = new Point(x, y);
+            Location = new Point(area.Left + ScreenMargin, area.Top + ScreenMargin);
         }
 
         public void UpdateData(GpuSnapshot snap, Dictionary<string, MetricStats> activeStats, FanStatus fanStatus, ActiveSession activeSession)
@@ -454,7 +405,7 @@ namespace HwGpuMonitor
                 }
 
                 y += 16f;
-                g.DrawString("PgUp: mostrar / mover   ·   PgDn: ocultar", hintFont, mutedBrush,
+                g.DrawString("Home: mostrar / ocultar", hintFont, mutedBrush,
                     new RectangleF(padX, y, Width - padX * 2, 13f), sfLeft);
             }
         }

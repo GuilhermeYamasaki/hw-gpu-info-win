@@ -51,8 +51,7 @@ namespace HwGpuMonitor
         private Timer _timer;
         private Timer _hotkeyTimer;
         private OverlayForm _overlay;
-        private bool _pgUpDown;
-        private bool _pgDnDown;
+        private bool _homeDown;
         private bool _updatingOverlayCheck;
         private NotifyIcon _trayIcon;
         private Icon _currentTrayIcon;
@@ -64,8 +63,7 @@ namespace HwGpuMonitor
         private const int VK_SHIFT = 0x10;
         private const int VK_CONTROL = 0x11;
         private const int VK_MENU = 0x12;
-        private const int VK_PRIOR = 0x21;
-        private const int VK_NEXT = 0x22;
+        private const int VK_HOME = 0x24;
 
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
@@ -303,7 +301,7 @@ namespace HwGpuMonitor
             _trayCloseCheck = MakeCheckBox("Bandeja", true, "Minimizar para a bandeja ao fechar a janela");
 
             _overlayCheck = MakeCheckBox("Overlay", false,
-                "Exibir card flutuante por cima dos jogos (PgUp: mostrar/mover · PgDn: ocultar)");
+                "Exibir card flutuante por cima dos jogos (Home: mostrar / ocultar)");
             _overlayCheck.CheckedChanged += (s, e) =>
             {
                 if (_updatingOverlayCheck) return;
@@ -461,16 +459,8 @@ namespace HwGpuMonitor
         {
             var menu = new ContextMenuStrip();
             menu.Items.Add("Mostrar / Ocultar", null, (s, e) => ToggleVisibility());
-            menu.Items.Add("Overlay (PgUp / PgDn)", null, (s, e) =>
+            menu.Items.Add("Overlay (Home)", null, (s, e) =>
                 SetOverlayVisible(_overlay == null || !_overlay.Visible));
-            menu.Items.Add("Mover Overlay (Canto)", null, (s, e) =>
-            {
-                if (_overlay != null)
-                {
-                    if (!_overlay.Visible) SetOverlayVisible(true);
-                    else _overlay.CycleCorner();
-                }
-            });
             _trayAutoStartItem = new ToolStripMenuItem("Iniciar com o Windows")
             {
                 CheckOnClick = false
@@ -906,27 +896,15 @@ namespace HwGpuMonitor
         {
             if (_quitting || _overlay == null) return;
 
-            bool pgUp = (GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
-            bool pgDn = (GetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
+            bool home = (GetAsyncKeyState(VK_HOME) & 0x8000) != 0;
             bool mods = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)
                 || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
                 || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
 
-            if (pgUp && !_pgUpDown && !mods)
-            {
-                if (!_overlay.Visible)
-                    SetOverlayVisible(true);
-                else
-                    _overlay.CycleCorner();
-            }
-            else if (pgDn && !_pgDnDown && !mods)
-            {
-                if (_overlay.Visible)
-                    SetOverlayVisible(false);
-            }
+            if (home && !_homeDown && !mods)
+                SetOverlayVisible(!_overlay.Visible);
 
-            _pgUpDown = pgUp;
-            _pgDnDown = pgDn;
+            _homeDown = home;
         }
 
         private void UpdateGameSession(GpuSnapshot snap)
