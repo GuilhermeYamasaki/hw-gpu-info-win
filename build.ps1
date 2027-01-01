@@ -7,6 +7,7 @@ if (-not (Test-Path $csc)) {
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $desktop = [Environment]::GetFolderPath("Desktop")
 $outExe = Join-Path $desktop "HwGpuMonitor.exe"
+$sources = Get-ChildItem -Path (Join-Path $root "src") -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
 
 & $csc `
     /nologo `
@@ -19,11 +20,7 @@ $outExe = Join-Path $desktop "HwGpuMonitor.exe"
     /r:System.Drawing.dll `
     /r:System.Web.Extensions.dll `
     /out:$outExe `
-    (Join-Path $root "JsonHelper.cs") `
-    (Join-Path $root "GpuSensors.cs") `
-    (Join-Path $root "GameSessions.cs") `
-    (Join-Path $root "OverlayForm.cs") `
-    (Join-Path $root "Program.cs")
+    $sources
 
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Falha na compilacao. Se o HwGpuMonitor.exe estiver aberto, feche-o antes de compilar."
