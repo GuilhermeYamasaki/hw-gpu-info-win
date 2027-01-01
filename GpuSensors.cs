@@ -294,6 +294,26 @@ namespace HwGpuMonitor
         private static readonly Guid D3d9Provider = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
         private static readonly Guid DxgKrnlProvider = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
 
+        private static readonly HashSet<string> IgnoredProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Windows shell, terminais e utilitários
+            "explorer", "dwm", "ShellExperienceHost", "StartMenuExperienceHost",
+            "SearchHost", "SearchApp", "ApplicationFrameHost", "TextInputHost",
+            "LockApp", "Taskmgr", "SystemSettings", "WindowsTerminal", "OpenConsole",
+            "conhost", "cmd", "powershell", "pwsh", "SnippingTool", "ScreenClippingHost",
+            "Notepad", "CalculatorApp", "Photos", "RadeonSoftware",
+            // Navegadores
+            "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc",
+            // Chat, mídia, editores e launchers (fora da partida)
+            "Discord", "DiscordPTB", "DiscordCanary", "Spotify", "WhatsApp", "Telegram",
+            "Slack", "Teams", "ms-teams", "Code", "devenv", "Cursor", "Antigravity",
+            "idea64", "rider64", "pycharm64", "sublime_text", "notepad++",
+            "obs64", "obs32", "vlc", "mpv",
+            "steam", "steamwebhelper", "EpicGamesLauncher", "EpicWebHelper",
+            "RiotClientUx", "RiotClientUxRender", "LeagueClientUx", "LeagueClientUxRender",
+            "Battle.net", "XboxApp", "EADesktop", "upc"
+        };
+
         [StructLayout(LayoutKind.Sequential)]
         private struct WNODE_HEADER
         {
@@ -491,6 +511,8 @@ namespace HwGpuMonitor
         private EventRecordCallbackDelegate _callback;
         private volatile int _targetPid;
         private volatile bool _disposed;
+        private uint _lastCheckedPid;
+        private bool _lastCheckedIgnored;
 
         public bool IsAvailable { get; private set; }
         public bool AccessDenied { get; private set; }
@@ -617,6 +639,30 @@ namespace HwGpuMonitor
             }
         }
 
+        private bool IsIgnoredPid(uint pid)
+        {
+            if (pid == 0) return true;
+            if (pid == _lastCheckedPid) return _lastCheckedIgnored;
+
+            bool ignored = false;
+            try
+            {
+                using (Process proc = Process.GetProcessById((int)pid))
+                {
+                    ignored = IgnoredProcessNames.Contains(proc.ProcessName);
+                }
+            }
+            catch
+            {
+                // Se o processo for protegido (ex.: jogo com anti-cheat), não ignorar
+                ignored = false;
+            }
+
+            _lastCheckedPid = pid;
+            _lastCheckedIgnored = ignored;
+            return ignored;
+        }
+
         private uint GetForegroundPid(out bool isSelf)
         {
             isSelf = false;
@@ -629,6 +675,8 @@ namespace HwGpuMonitor
                 isSelf = true;
                 return 0;
             }
+            if (IsIgnoredPid(pid))
+                return 0;
             return pid;
         }
 
