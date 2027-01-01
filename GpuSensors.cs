@@ -288,7 +288,15 @@ namespace HwGpuMonitor
         private const ushort DXGI_PRESENT_START = 42;
         private const ushort DXGI_PRESENT_MPO_START = 55;
         private const ushort D3D9_PRESENT_START = 1;
+        private const ushort DXGKRNL_BLIT_INFO = 166;
+        private const ushort DXGKRNL_PRESENT_HISTORY_START = 171;
         private const ushort DXGKRNL_PRESENT_INFO = 184;
+        private const ushort DXGKRNL_PRESENT_HISTORY_DETAILED_START = 215;
+
+        // First 4 bytes (Data1) of each provider GUID for fast zero-allocation matching
+        private const int DXGI_GUID_DATA1 = unchecked((int)0xCA11C036);
+        private const int D3D9_GUID_DATA1 = unchecked((int)0x783ACA0A);
+        private const int DXGKRNL_GUID_DATA1 = unchecked((int)0x802EC45A);
 
         private static readonly Guid DxgiProvider = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
         private static readonly Guid D3d9Provider = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
@@ -503,7 +511,9 @@ namespace HwGpuMonitor
         private readonly long _qpcFreq;
         private readonly Queue<long> _dxgiFrames = new Queue<long>(256);
         private readonly Queue<long> _d3d9Frames = new Queue<long>(256);
-        private readonly Queue<long> _dxgkFrames = new Queue<long>(256);
+        private readonly Queue<long> _dxgkPresentFrames = new Queue<long>(256);
+        private readonly Queue<long> _dxgkBlitFrames = new Queue<long>(256);
+        private readonly Queue<long> _dxgkHistoryFrames = new Queue<long>(256);
 
         private ulong _sessionHandle;
         private ulong _traceHandle = INVALID_PROCESSTRACE_HANDLE;
@@ -563,7 +573,8 @@ namespace HwGpuMonitor
                 EnableTraceEx2(_sessionHandle, ref d3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 0, IntPtr.Zero);
 
                 Guid dxgk = DxgKrnlProvider;
-                EnableTraceEx2(_sessionHandle, ref dxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x40, 0, 0, IntPtr.Zero);
+                // 0x41 = Performance/Present (0x40) | Base (0x01) para capturar OpenGL/Vulkan em janela (Blit/PresentHistory)
+                EnableTraceEx2(_sessionHandle, ref dxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x41, 0, 0, IntPtr.Zero);
 
                 _callback = new EventRecordCallbackDelegate(OnEventRecord);
                 var logfile = new EVENT_TRACE_LOGFILEW
@@ -605,34 +616,44 @@ namespace HwGpuMonitor
         {
             if (_disposed || eventRecordPtr == IntPtr.Zero) return;
 
-            var hdr = (EVENT_HEADER)Marshal.PtrToStructure(eventRecordPtr, typeof(EVENT_HEADER));
+            // Leitura direta dos offsets de EVENT_HEADER (zero alocação no GC)
+            // offset 12: ProcessId (uint), offset 16: TimeStamp (long), offset 24: ProviderId.Data1 (int), offset 40: EventDescriptor.Id (ushort)
             int target = _targetPid;
-            if (target <= 0 || hdr.ProcessId != (uint)target) return;
+            if (target <= 0) return;
 
-            int source = 0;
-            if (hdr.ProviderId == DxgiProvider)
+            int pid = Marshal.ReadInt32(eventRecordPtr, 12);
+            if (pid != target) return;
+
+            int provData1 = Marshal.ReadInt32(eventRecordPtr, 24);
+            ushort eventId = unchecked((ushort)Marshal.ReadInt16(eventRecordPtr, 40));
+
+            Queue<long> q = null;
+            if (provData1 == DXGI_GUID_DATA1)
             {
-                if (hdr.EventDescriptor.Id == DXGI_PRESENT_START || hdr.EventDescriptor.Id == DXGI_PRESENT_MPO_START)
-                    source = 1;
+                if (eventId == DXGI_PRESENT_START || eventId == DXGI_PRESENT_MPO_START)
+                    q = _dxgiFrames;
             }
-            else if (hdr.ProviderId == D3d9Provider)
+            else if (provData1 == D3D9_GUID_DATA1)
             {
-                if (hdr.EventDescriptor.Id == D3D9_PRESENT_START)
-                    source = 2;
+                if (eventId == D3D9_PRESENT_START)
+                    q = _d3d9Frames;
             }
-            else if (hdr.ProviderId == DxgKrnlProvider)
+            else if (provData1 == DXGKRNL_GUID_DATA1)
             {
-                if (hdr.EventDescriptor.Id == DXGKRNL_PRESENT_INFO)
-                    source = 3;
+                if (eventId == DXGKRNL_PRESENT_INFO)
+                    q = _dxgkPresentFrames;
+                else if (eventId == DXGKRNL_BLIT_INFO)
+                    q = _dxgkBlitFrames;
+                else if (eventId == DXGKRNL_PRESENT_HISTORY_START || eventId == DXGKRNL_PRESENT_HISTORY_DETAILED_START)
+                    q = _dxgkHistoryFrames;
             }
 
-            if (source == 0) return;
+            if (q == null) return;
 
-            long ts = hdr.TimeStamp;
+            long ts = Marshal.ReadInt64(eventRecordPtr, 16);
             long cutoff = ts - _qpcFreq * 3;
             lock (_lock)
             {
-                Queue<long> q = source == 1 ? _dxgiFrames : (source == 2 ? _d3d9Frames : _dxgkFrames);
                 q.Enqueue(ts);
                 while (q.Count > 0 && q.Peek() < cutoff)
                     q.Dequeue();
@@ -734,7 +755,9 @@ namespace HwGpuMonitor
                     {
                         _dxgiFrames.Clear();
                         _d3d9Frames.Clear();
-                        _dxgkFrames.Clear();
+                        _dxgkPresentFrames.Clear();
+                        _dxgkBlitFrames.Clear();
+                        _dxgkHistoryFrames.Clear();
                     }
                     return null;
                 }
@@ -753,7 +776,13 @@ namespace HwGpuMonitor
                 fps = ComputeFpsFromQueue(_d3d9Frames, nowQpc);
                 if (fps.HasValue) return fps;
 
-                return ComputeFpsFromQueue(_dxgkFrames, nowQpc);
+                fps = ComputeFpsFromQueue(_dxgkPresentFrames, nowQpc);
+                if (fps.HasValue) return fps;
+
+                fps = ComputeFpsFromQueue(_dxgkBlitFrames, nowQpc);
+                if (fps.HasValue) return fps;
+
+                return ComputeFpsFromQueue(_dxgkHistoryFrames, nowQpc);
             }
         }
 
